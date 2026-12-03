@@ -8,8 +8,9 @@
  * `png2icons` (a devDependency) then produces build/icon.ico and
  * build/icon.icns from build/icon.png.
  *
- * The artwork is original: a dark rounded tile, a white terminal prompt
- * chevron and a blue accent cursor. No DSH trademark assets are copied.
+ * The artwork is original: an azure rounded tile with a soft top sheen, a
+ * white terminal prompt chevron and a white cursor pill. No DSH trademark
+ * assets are copied.
  *
  * Usage: npm run icons
  */
@@ -59,11 +60,11 @@ function segmentSdf(px, py, ax, ay, bx, by, halfWidth) {
 }
 
 /** Composite one SDF shape over the canvas with 1px analytic AA. */
-function paint(canvas, sdf, colorAt, alphaScale = 1) {
+function paint(canvas, sdf, colorAt, alphaScale = 1, feather = 1) {
   const { width, height, data } = canvas
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const coverage = clamp01(0.5 - sdf(x + 0.5, y + 0.5))
+      const coverage = clamp01(0.5 - sdf(x + 0.5, y + 0.5) / feather)
       if (coverage <= 0) continue
       const color = colorAt(x + 0.5, y + 0.5)
       const sa = color[3] * coverage * alphaScale
@@ -186,10 +187,45 @@ function pngSize(buffer) {
 // Artwork
 // ---------------------------------------------------------------------------
 
-const TILE_TOP = [42, 55, 76] // #2a374c
-const TILE_BOTTOM = [11, 15, 22] // #0b0f16
-const ACCENT_BRIGHT = [124, 184, 255]
-const ACCENT = [47, 111, 228]
+const TILE_TOP = [97, 158, 255] // #619eff
+const TILE_BOTTOM = [33, 77, 214] // #214dd6
+const GLYPH_TOP = [255, 255, 255]
+const GLYPH_BOTTOM = [230, 242, 255]
+const CURSOR_TOP = [255, 255, 255]
+const CURSOR_BOTTOM = [209, 230, 255]
+
+/** Prompt geometry, normalized to the icon edge. */
+const PROMPT_APP = {
+  chevron: [
+    [0.307, 0.307],
+    [0.513, 0.5],
+    [0.307, 0.693]
+  ],
+  stroke: 0.067,
+  cursor: [0.548, 0.667, 0.748, 0.737]
+}
+
+/** Bolder glyph so the Windows tray icon survives 16px. */
+const PROMPT_TRAY = {
+  chevron: [
+    [0.3, 0.3],
+    [0.512, 0.5],
+    [0.3, 0.7]
+  ],
+  stroke: 0.078,
+  cursor: [0.552, 0.664, 0.752, 0.74]
+}
+
+/** macOS menu bar template: solid black glyph, no tile. */
+const PROMPT_TEMPLATE = {
+  chevron: [
+    [0.115, 0.185],
+    [0.47, 0.5],
+    [0.115, 0.815]
+  ],
+  stroke: 0.145,
+  cursor: [0.55, 0.755, 0.885, 0.885]
+}
 
 /**
  * @param {number} size canvas edge length in px
@@ -201,68 +237,52 @@ function renderIcon(size, style) {
   const s = size
 
   if (!template) {
-    const inset = s * (style === 'tray' ? 0.025 : 0.032)
-    const radius = s * 0.215
+    const inset = s * 0.021
+    const radius = s * 0.225
     const x0 = inset
     const y0 = inset
     const x1 = s - inset
     const y1 = s - inset
+    const inner = x1 - x0
     const tileSdf = (px, py) => roundedRectSdf(px, py, x0, y0, x1, y1, radius)
 
-    // Dark tile with a soft vertical gradient.
-    paint(canvas, tileSdf, (_px, py) => {
-      const t = clamp01((py - y0) / (y1 - y0))
+    // Azure tile: vertical gradient with a slight diagonal bias.
+    paint(canvas, tileSdf, (px, py) => {
+      const t = clamp01((py - y0) / inner)
+      const diag = clamp01((px * 0.35 + py * 0.65 - inset) / inner)
+      const k = t * 0.85 + diag * 0.15
       return [
-        lerp(TILE_TOP[0], TILE_BOTTOM[0], t) / 255,
-        lerp(TILE_TOP[1], TILE_BOTTOM[1], t) / 255,
-        lerp(TILE_TOP[2], TILE_BOTTOM[2], t) / 255,
+        lerp(TILE_TOP[0], TILE_BOTTOM[0], k) / 255,
+        lerp(TILE_TOP[1], TILE_BOTTOM[1], k) / 255,
+        lerp(TILE_TOP[2], TILE_BOTTOM[2], k) / 255,
         1
       ]
     })
 
-    // Blue glow behind the prompt, clipped to the tile.
-    const glowCx = s * 0.5
-    const glowCy = s * 0.47
-    const glowRadius = s * 0.58
-    paint(
-      canvas,
-      tileSdf,
-      (px, py) => {
-        const d = Math.hypot(px - glowCx, (py - glowCy) * 0.92) / glowRadius
-        const falloff = clamp01(1 - d)
-        return [0.22, 0.52, 0.96, 0.26 * falloff * falloff]
-      }
-    )
+    // Soft top sheen, then a dark floor so the tile does not look flat.
+    paint(canvas, tileSdf, (px, py) => {
+      const d = Math.hypot(px - s * 0.5, (py + s * 0.02) * 1.05) / (s * 1.05)
+      return [1, 1, 1, 0.2 * Math.pow(clamp01(1 - d), 3)]
+    })
+    paint(canvas, tileSdf, (px, py) => {
+      const d = Math.hypot(px - s * 0.5, py - s * 1.06) / (s * 0.62)
+      return [0.06, 0.08, 0.4, 0.16 * Math.pow(clamp01(1 - d), 2)]
+    })
 
-    // Inner hairline highlight.
-    const borderWidth = s * 0.0024
+    // Inner hairline: bright at the top, fading toward the bottom.
+    const borderWidth = s * 0.0022
     paint(
       canvas,
       (px, py) => Math.abs(tileSdf(px, py)) - borderWidth,
-      () => [1, 1, 1, 0.09]
+      (_px, py) => [1, 1, 1, lerp(0.4, 0.12, clamp01(py / s))]
     )
   }
 
-  // Prompt geometry (normalized; template icons get a larger glyph).
   const prompt = template
-    ? {
-        chevron: [
-          [0.115, 0.185],
-          [0.47, 0.5],
-          [0.115, 0.815]
-        ],
-        stroke: 0.145,
-        cursor: [0.55, 0.755, 0.885, 0.885],
-      }
-    : {
-        chevron: [
-          [0.292, 0.292],
-          [0.508, 0.5],
-          [0.292, 0.708]
-        ],
-        stroke: 0.074,
-        cursor: [0.55, 0.668, 0.752, 0.738],
-      }
+    ? PROMPT_TEMPLATE
+    : style === 'tray'
+      ? PROMPT_TRAY
+      : PROMPT_APP
 
   const half = (s * prompt.stroke) / 2
   const [a, b, c] = prompt.chevron.map(([nx, ny]) => [nx * s, ny * s])
@@ -272,45 +292,58 @@ function renderIcon(size, style) {
       segmentSdf(px, py, b[0], b[1], c[0], c[1], half)
     )
 
-  // Soft blue bloom behind the cursor for depth (app/tray only).
-  if (!template) {
-    const [cx0, cy0, cx1, cy1] = prompt.cursor.map((v) => v * s)
-    const centerX = (cx0 + cx1) / 2
-    const centerY = (cy0 + cy1) / 2
-    const bloomRadius = s * 0.115
-    paint(
-      canvas,
-      (px, py) =>
-        Math.hypot(px - centerX, (py - centerY) * 1.4) - bloomRadius,
-      (px, py) => {
-        const d = Math.hypot(px - centerX, (py - centerY) * 1.4) / bloomRadius
-        const falloff = clamp01(1 - d)
-        return [0.37, 0.65, 0.98, 0.3 * falloff * falloff]
-      }
-    )
-  }
-
-  paint(canvas, chevronSdf, () =>
-    template ? [0, 0, 0, 1] : [0.965, 0.976, 1, 1]
-  )
-
   const [cx0, cy0, cx1, cy1] = prompt.cursor.map((v) => v * s)
   const cursorRadius = (cy1 - cy0) / 2
   const cursorSdf = (px, py) =>
     roundedRectSdf(px, py, cx0, cy0, cx1, cy1, cursorRadius)
+
   if (template) {
+    paint(canvas, chevronSdf, () => [0, 0, 0, 1])
     paint(canvas, cursorSdf, () => [0, 0, 0, 1])
-  } else {
-    paint(canvas, cursorSdf, (_px, py) => {
-      const t = clamp01((py - cy0) / (cy1 - cy0))
-      return [
-        lerp(ACCENT_BRIGHT[0], ACCENT[0], t) / 255,
-        lerp(ACCENT_BRIGHT[1], ACCENT[1], t) / 255,
-        lerp(ACCENT_BRIGHT[2], ACCENT[2], t) / 255,
-        1
-      ]
-    })
+    return canvas
   }
+
+  // Soft shadow under the prompt gives the glyph some lift.
+  paint(
+    canvas,
+    (px, py) => chevronSdf(px, py - s * 0.012),
+    () => [0.03, 0.1, 0.36, 0.38],
+    1,
+    s * 0.028
+  )
+
+  // Cool bloom behind the cursor.
+  const centerX = (cx0 + cx1) / 2
+  const centerY = (cy0 + cy1) / 2
+  const bloomRadius = s * 0.13
+  paint(
+    canvas,
+    () => -1,
+    (px, py) => {
+      const d = Math.hypot(px - centerX, py - centerY) / bloomRadius
+      return [0.86, 0.94, 1, 0.42 * Math.pow(clamp01(1 - d), 2)]
+    }
+  )
+
+  paint(canvas, chevronSdf, (_px, py) => {
+    const t = clamp01((py - s * 0.28) / (s * 0.46))
+    return [
+      lerp(GLYPH_TOP[0], GLYPH_BOTTOM[0], t) / 255,
+      lerp(GLYPH_TOP[1], GLYPH_BOTTOM[1], t) / 255,
+      lerp(GLYPH_TOP[2], GLYPH_BOTTOM[2], t) / 255,
+      1
+    ]
+  })
+
+  paint(canvas, cursorSdf, (_px, py) => {
+    const t = clamp01((py - cy0) / (cy1 - cy0))
+    return [
+      lerp(CURSOR_TOP[0], CURSOR_BOTTOM[0], t) / 255,
+      lerp(CURSOR_TOP[1], CURSOR_BOTTOM[1], t) / 255,
+      lerp(CURSOR_TOP[2], CURSOR_BOTTOM[2], t) / 255,
+      1
+    ]
+  })
 
   return canvas
 }

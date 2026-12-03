@@ -182,7 +182,16 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
     current.setAlwaysOnTop(alwaysOnTop)
   }
   if (process.platform === 'darwin') {
-    current.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    // Without skipTransformProcessType Electron calls
+    // TransformProcessType(kProcessTransformToUIElementApplication) for the whole
+    // process: DSH Remote becomes an accessory app and loses its Dock icon,
+    // Cmd+Tab entry and app menu. Keep the regular activation policy; the pet
+    // still joins every Space, but only accessory apps draw over another app's
+    // fullscreen window, so the pet stays on the desktop Spaces.
+    current.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true
+    })
   }
   current.setFocusable(true)
   current.setIgnoreMouseEvents(true, { forward: true })
