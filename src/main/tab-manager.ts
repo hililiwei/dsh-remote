@@ -540,7 +540,10 @@ export class TabManager {
     contents.setWindowOpenHandler(({ url }) => {
       try {
         const target = new URL(url)
-        const secureInApp = target.protocol === 'https:' || sameOrigin(url, server.baseUrl)
+        // DSH renders message links with window.open(..., '_blank'). Only
+        // same-server links stay in the app; every external URL belongs to the
+        // user's system browser.
+        const secureInApp = sameOrigin(url, server.baseUrl)
         if (secureInApp) {
           return {
             action: 'allow',
@@ -578,6 +581,21 @@ export class TabManager {
     }
     contents.on('will-navigate', blockUnsafeNavigation)
     contents.on('will-redirect', blockUnsafeNavigation)
+    contents.on('will-frame-navigate', (details) => {
+      if (details.isMainFrame || details.isSameDocument) return
+      try {
+        const target = new URL(details.url)
+        if (
+          (target.protocol === 'http:' || target.protocol === 'https:') &&
+          !sameOrigin(details.url, server.baseUrl)
+        ) {
+          details.preventDefault()
+          void shell.openExternal(details.url)
+        }
+      } catch {
+        details.preventDefault()
+      }
+    })
     contents.on('focus', () => {
       if (this.activeId === server.id) this.deps.onServerViewed?.(server.id)
     })

@@ -303,6 +303,15 @@ export class PetManager {
     state.status = status
     if (message) state.message = message
     else delete state.message
+    if (status !== 'online' && status !== 'connecting') {
+      // A stale session list must not keep running/needs-you badges alive after
+      // the backend has gone offline or lost its login.
+      state.sessions = []
+      state.workspaces = []
+      state.archivedSessionIds = []
+      this.done.delete(server.id)
+      this.previousRunning.delete(server.id)
+    }
     this.recompute(server)
     this.publish()
   }
@@ -310,6 +319,7 @@ export class PetManager {
   private handleSnapshot(server: ServerProfile, snapshot: HeadlessServerSnapshot): void {
     const state = this.states.get(server.id)
     if (!state) return
+    if (state.status !== 'online' && state.status !== 'connecting') return
     state.sessions = snapshot.sessions
     state.workspaces = snapshot.workspaces
     state.archivedSessionIds = snapshot.archivedSessionIds

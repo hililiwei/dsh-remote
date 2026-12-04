@@ -680,9 +680,23 @@ export class HeadlessDshClient {
     })()
   }
 
+  private clearLiveState(): void {
+    this.sessions = []
+    this.workspace = EMPTY_WORKSPACE_STATE
+    this.stateCache.clear()
+    this.watcherCooldown.clear()
+    for (const controller of this.watchers.values()) controller.abort()
+    for (const controller of this.eventWatchers.values()) controller.abort()
+    for (const timer of this.probeTimers.values()) clearTimeout(timer)
+    this.watchers.clear()
+    this.eventWatchers.clear()
+    this.probeTimers.clear()
+  }
+
   private setStatus(status: PetServerStatus, message?: string): void {
     if (this.status === status && !message) return
     this.status = status
+    if (status !== 'online' && status !== 'connecting') this.clearLiveState()
     this.callbacks.onStatus(status, message)
     this.emitSnapshot()
   }

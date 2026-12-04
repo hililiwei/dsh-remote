@@ -1,4 +1,4 @@
-import { BaseWindow, BrowserWindow, screen, type Rectangle } from 'electron'
+import { app, BaseWindow, BrowserWindow, screen, type Rectangle } from 'electron'
 import type { PetCardBounds, PetSize, PetSnapshot } from '../../shared/pet'
 import type { WindowBounds } from '../../shared/types'
 import { APP_NAME } from '../../shared/constants'
@@ -45,6 +45,10 @@ export const PET_DIMENSIONS: Record<PetSize, PetDimensions> = {
 }
 const PET_MARGIN = 20
 const COMPACT_SIZE = { width: 390, height: 54 }
+// Windows levels up to `status` stay below the taskbar. `screen-saver` is the
+// highest level Electron exposes, so the pet stays above normal windows and
+// the taskbar.
+const PET_ALWAYS_ON_TOP_LEVEL = 'screen-saver' as const
 
 export const PET_SIZE = {
   width: PET_DIMENSIONS.medium.width,
@@ -140,7 +144,8 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
           height: 1,
           frame: false,
           skipTaskbar: true,
-          focusable: false
+          focusable: false,
+          alwaysOnTop: true
         })
       : null
   win = new BrowserWindow({
@@ -177,17 +182,13 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
   setWindowContext(current.webContents.id, { view: 'pet' })
   current.setSkipTaskbar(true)
   try {
-    current.setAlwaysOnTop(alwaysOnTop, 'floating')
+    current.setAlwaysOnTop(alwaysOnTop, PET_ALWAYS_ON_TOP_LEVEL)
   } catch {
     current.setAlwaysOnTop(alwaysOnTop)
   }
   if (process.platform === 'darwin') {
-    // Without skipTransformProcessType Electron calls
-    // TransformProcessType(kProcessTransformToUIElementApplication) for the whole
-    // process: DSH Remote becomes an accessory app and loses its Dock icon,
-    // Cmd+Tab entry and app menu. Keep the regular activation policy; the pet
-    // still joins every Space, but only accessory apps draw over another app's
-    // fullscreen window, so the pet stays on the desktop Spaces.
+    // Keep the process as a regular Dock app; without this Electron converts
+    // the whole app to an accessory app when the pet visits every Space.
     current.setVisibleOnAllWorkspaces(true, {
       visibleOnFullScreen: true,
       skipTransformProcessType: true
@@ -200,13 +201,43 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
     if (current.isDestroyed() || !alwaysOnTop) return
     try {
       current.setSkipTaskbar(true)
-      if (!current.isAlwaysOnTop()) current.setAlwaysOnTop(true, 'floating')
+      current.setAlwaysOnTop(true, PET_ALWAYS_ON_TOP_LEVEL)
+      if (wantedVisible && current.isVisible()) current.moveTop()
     } catch {
       // The window may be closing.
     }
   }
+  const onOtherWindowFocus = (_event: Electron.Event, focused: BrowserWindow): void => {
+    if (focused !== current) ensureTop()
+  }
   current.on('show', ensureTop)
   current.on('focus', ensureTop)
+  current.on('blur', ensureTop)
+  app.on('browser-window-focus', onOtherWindowFocus)
+
+  let displayChangeTimer: NodeJS.Timeout | undefined
+  const ensureOnScreen = (): void => {
+    if (!win || win.isDestroyed()) return
+    const bounds = win.getBounds()
+    if (visibleOnSomeDisplay(bounds)) return
+    const area = screen.getPrimaryDisplay().workArea
+    const width = Math.min(bounds.width, Math.max(320, area.width - PET_MARGIN * 2))
+    const height = Math.min(bounds.height, Math.max(240, area.height - PET_MARGIN * 2))
+    const x = Math.round(area.x + area.width - width - PET_MARGIN)
+    const y = Math.round(area.y + area.height - height - PET_MARGIN)
+    win.setBounds({ x, y, width, height }, false)
+    scheduleBoundsSave()
+  }
+  const onDisplayChange = (): void => {
+    if (displayChangeTimer) clearTimeout(displayChangeTimer)
+    displayChangeTimer = setTimeout(() => {
+      displayChangeTimer = undefined
+      ensureOnScreen()
+    }, 100)
+  }
+  screen.on('display-added', onDisplayChange)
+  screen.on('display-removed', onDisplayChange)
+  screen.on('display-metrics-changed', onDisplayChange)
 
   current.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   current.webContents.on('will-navigate', (event) => {
@@ -222,6 +253,7 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
     logError(`Pet renderer failed to load (${code}): ${description}`)
   })
   current.webContents.on('did-finish-load', () => {
+    ensureOnScreen()
     current.setSkipTaskbar(true)
     current.setIgnoreMouseEvents(true, { forward: true })
     if (latestSnapshot && !current.isDestroyed()) {
@@ -237,6 +269,7 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
   })
 
   current.once('ready-to-show', () => {
+    ensureOnScreen()
     current.setSkipTaskbar(true)
     current.setIgnoreMouseEvents(true, { forward: true })
     if (wantedVisible && !current.isDestroyed()) {
@@ -246,6 +279,7 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
 
   })
   current.on('show', () => {
+    ensureOnScreen()
     current.setSkipTaskbar(true)
     current.setIgnoreMouseEvents(true, { forward: true })
 
@@ -270,6 +304,12 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
     current.hide()
   })
   current.on('closed', () => {
+    if (displayChangeTimer) clearTimeout(displayChangeTimer)
+    displayChangeTimer = undefined
+    screen.removeListener('display-added', onDisplayChange)
+    screen.removeListener('display-removed', onDisplayChange)
+    screen.removeListener('display-metrics-changed', onDisplayChange)
+    app.removeListener('browser-window-focus', onOtherWindowFocus)
     if (owner && !owner.isDestroyed()) owner.destroy()
     if (win === current) win = null
   })
@@ -283,6 +323,7 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
       wantedVisible = true
       if (!win || win.isDestroyed()) return
       if (win.isMinimized()) win.restore()
+      ensureOnScreen()
       win.setSkipTaskbar(true)
       win.setIgnoreMouseEvents(true, { forward: true })
       win.showInactive()
@@ -313,7 +354,7 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
       alwaysOnTop = enabled
       if (!win || win.isDestroyed()) return
       try {
-        win.setAlwaysOnTop(enabled, 'floating')
+        win.setAlwaysOnTop(enabled, PET_ALWAYS_ON_TOP_LEVEL)
       } catch {
         win.setAlwaysOnTop(enabled)
       }
@@ -441,4 +482,5 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
   }
   return controller
 }
+
 
