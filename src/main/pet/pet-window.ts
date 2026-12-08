@@ -373,10 +373,14 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
         bounds: win.getBounds()
       }
     },
-    dragTo(screenX: number, screenY: number): void {
+    dragTo(_screenX: number, _screenY: number): void {
       if (!win || win.isDestroyed() || !dragStart) return
-      const dx = Math.round(screenX - dragStart.cursor.x)
-      const dy = Math.round(screenY - dragStart.cursor.y)
+      // Do not trust renderer screenX/screenY here. On Windows with mixed DPI
+      // scaling they can be CSS-relative and make the window drift. The cursor
+      // point and BrowserWindow bounds are both in the same screen DIP space.
+      const cursor = screen.getCursorScreenPoint()
+      const dx = Math.round(cursor.x - dragStart.cursor.x)
+      const dy = Math.round(cursor.y - dragStart.cursor.y)
       win.setBounds(
         {
           ...dragStart.bounds,
