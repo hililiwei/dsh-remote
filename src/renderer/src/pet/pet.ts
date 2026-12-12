@@ -765,35 +765,49 @@ function build(): void {
     pointerDragging = false
   }
 
-  button.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return
-    pointerStart = { x: event.screenX, y: event.screenY }
-    pointerDragging = false
-    button.setPointerCapture?.(event.pointerId)
-    window.dshPet.beginDrag()
+  const attachDrag = (element: HTMLElement, onClick?: () => void): void => {
+    element.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return
+      pointerStart = { x: event.screenX, y: event.screenY }
+      pointerDragging = false
+      element.setPointerCapture?.(event.pointerId)
+      window.dshPet.beginDrag()
+    })
+    element.addEventListener('pointermove', (event) => {
+      if (!pointerStart) return
+      if (!pointerDragging) {
+        const distance = Math.hypot(
+          event.screenX - pointerStart.x,
+          event.screenY - pointerStart.y
+        )
+        if (distance < 4) return
+        pointerDragging = true
+      }
+      window.dshPet.dragTo(event.screenX, event.screenY)
+    })
+    element.addEventListener('pointerup', (event) => {
+      if (!pointerStart) return
+      const clicked = !pointerDragging
+      element.releasePointerCapture?.(event.pointerId)
+      finishPointer()
+      if (clicked) onClick?.()
+    })
+    element.addEventListener('pointercancel', () => {
+      if (pointerStart) finishPointer()
+    })
+  }
+
+  attachDrag(button, () => {
+    void setOpen(!open)
+    playClick()
   })
-  button.addEventListener('pointermove', (event) => {
-    if (!pointerStart) return
-    if (!pointerDragging) {
-      const distance = Math.hypot(event.screenX - pointerStart.x, event.screenY - pointerStart.y)
-      if (distance < 4) return
-      pointerDragging = true
-    }
-    window.dshPet.dragTo(event.screenX, event.screenY)
+  attachDrag(compactBar, () => {
+    void (async () => {
+      if (compact) await toggleCompact()
+      await setOpen(true)
+    })()
   })
-  button.addEventListener('pointerup', (event) => {
-    if (!pointerStart) return
-    const clicked = !pointerDragging
-    button.releasePointerCapture?.(event.pointerId)
-    finishPointer()
-    if (clicked) {
-      void setOpen(!open)
-      playClick()
-    }
-  })
-  button.addEventListener('pointercancel', () => {
-    if (pointerStart) finishPointer()
-  })
+
   button.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' && event.key !== ' ') return
     event.preventDefault()

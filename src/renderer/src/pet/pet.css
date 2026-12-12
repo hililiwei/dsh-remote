@@ -134,8 +134,12 @@ body {
   font-weight: 500;
   box-shadow: var(--pet-shadow);
   backdrop-filter: blur(16px);
-  cursor: default;
+  cursor: grab;
   user-select: none;
+}
+
+.pet-compact:active {
+  cursor: grabbing;
 }
 
 .pet-compact::before {
