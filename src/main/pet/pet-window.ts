@@ -395,13 +395,42 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
       scheduleBoundsSave()
     },
     setExpanded(nextExpanded: boolean): void {
-      if (compact) return
       expanded = nextExpanded
       if (!nextExpanded) cardBounds = null
       if (!win || win.isDestroyed()) return
       const dims = PET_DIMENSIONS[petSize]
       const currentBounds = win.getBounds()
       const workArea = screen.getDisplayMatching(currentBounds).workArea
+
+      if (compact) {
+        const width = nextExpanded
+          ? Math.min(
+              Math.max(COMPACT_SIZE.width, dims.cardWidth + PET_MARGIN * 2),
+              Math.max(COMPACT_SIZE.width, workArea.width - PET_MARGIN * 2)
+            )
+          : COMPACT_SIZE.width
+        const height = nextExpanded
+          ? Math.min(
+              dims.expandedHeight,
+              Math.max(COMPACT_SIZE.height + 120, workArea.height - PET_MARGIN * 2)
+            )
+          : COMPACT_SIZE.height
+        win.setMinimumSize(width, height)
+        win.setMaximumSize(width, nextExpanded ? dims.expandedHeight : COMPACT_SIZE.height)
+        const right = currentBounds.x + currentBounds.width
+        const bottom = currentBounds.y + currentBounds.height
+        const x = Math.max(
+          workArea.x,
+          Math.min(right - width, workArea.x + workArea.width - width)
+        )
+        const y = Math.max(
+          workArea.y,
+          Math.min(bottom - height, workArea.y + workArea.height - height)
+        )
+        win.setBounds({ x, y, width, height }, false)
+        return
+      }
+
       const height = nextExpanded
         ? Math.min(dims.expandedHeight, Math.max(dims.height, workArea.height - PET_MARGIN * 2))
         : dims.height

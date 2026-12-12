@@ -164,8 +164,11 @@ body {
 }
 
 .pet-root.is-compact .pet-bubble,
-.pet-root.is-compact .pet-card,
 .pet-root.is-compact .pet-button {
+  display: none !important;
+}
+
+.pet-root.is-compact:not(.is-open) .pet-card {
   display: none !important;
 }
 

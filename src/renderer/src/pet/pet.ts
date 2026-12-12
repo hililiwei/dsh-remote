@@ -353,6 +353,7 @@ async function toggleCompact(): Promise<void> {
     renderCompact()
     await window.dshPet.setCompact(true).catch(() => undefined)
   } else {
+    if (open) await setOpen(false)
     await window.dshPet.setCompact(false).catch(() => undefined)
     playState()
     resumeVisuals()
@@ -378,6 +379,7 @@ let openTransition = 0
 async function setOpen(next: boolean): Promise<void> {
   const transition = ++openTransition
   open = next
+  root.classList.toggle('is-open', next)
   if (next) void refreshDetails()
   else {
     details = null
@@ -802,10 +804,7 @@ function build(): void {
     playClick()
   })
   attachDrag(compactBar, () => {
-    void (async () => {
-      if (compact) await toggleCompact()
-      await setOpen(true)
-    })()
+    void setOpen(true)
   })
 
   button.addEventListener('keydown', (event) => {
@@ -815,7 +814,7 @@ function build(): void {
     playClick()
   })
 
-  root.append(bubble, compactBar, card, button)
+  root.append(bubble, card, compactBar, button)
 
   window.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && open) void setOpen(false)
