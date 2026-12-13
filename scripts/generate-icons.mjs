@@ -9,7 +9,9 @@
  * build/icon.icns from build/icon.png.
  *
  * The artwork is original: an azure rounded tile with a soft top sheen, a
- * white terminal prompt chevron and a white cursor pill. No DSH trademark
+ * white terminal prompt chevron and a white cursor pill. The macOS icon keeps
+ * Apple's 824/1024 grid (plus a baked shadow) so it matches neighbouring Dock
+ * icons; the Windows/tray variants fill more of the canvas. No DSH trademark
  * assets are copied.
  *
  * Usage: npm run icons
@@ -228,28 +230,46 @@ const PROMPT_TEMPLATE = {
 }
 
 /**
+ * Fraction of the canvas covered by the tile. macOS follows Apple's icon grid
+ * (824px shape inside a 1024px canvas plus a baked drop shadow); Windows and
+ * the tray fill more of the canvas so the glyph stays readable there.
+ */
+const TILE_RATIO = { app: 0.805, win: 0.94, tray: 0.94 }
+
+/**
  * @param {number} size canvas edge length in px
- * @param {'app'|'tray'|'template'} style
+ * @param {'app'|'win'|'tray'|'template'} style
  */
 function renderIcon(size, style) {
   const canvas = createCanvas(size, size)
   const template = style === 'template'
   const s = size
+  const ratio = TILE_RATIO[style] ?? TILE_RATIO.app
+  const pad = template ? 0 : (s * (1 - ratio)) / 2
+  const tileSize = s - pad * 2
+  const x0 = pad
+  const y0 = pad
+  const x1 = s - pad
+  const y1 = s - pad
+  const tileSdf = (px, py) =>
+    roundedRectSdf(px, py, x0, y0, x1, y1, tileSize * 0.225)
 
   if (!template) {
-    const inset = s * 0.021
-    const radius = s * 0.225
-    const x0 = inset
-    const y0 = inset
-    const x1 = s - inset
-    const y1 = s - inset
-    const inner = x1 - x0
-    const tileSdf = (px, py) => roundedRectSdf(px, py, x0, y0, x1, y1, radius)
+    // Baked drop shadow, matching Apple's macOS icon grid.
+    if (style === 'app') {
+      paint(
+        canvas,
+        (px, py) => tileSdf(px, py - s * 0.008),
+        () => [0, 0, 0, 0.38],
+        1,
+        s * 0.032
+      )
+    }
 
     // Azure tile: vertical gradient with a slight diagonal bias.
     paint(canvas, tileSdf, (px, py) => {
-      const t = clamp01((py - y0) / inner)
-      const diag = clamp01((px * 0.35 + py * 0.65 - inset) / inner)
+      const t = clamp01((py - y0) / tileSize)
+      const diag = clamp01((px * 0.35 + py * 0.65 - pad) / tileSize)
       const k = t * 0.85 + diag * 0.15
       return [
         lerp(TILE_TOP[0], TILE_BOTTOM[0], k) / 255,
@@ -261,20 +281,24 @@ function renderIcon(size, style) {
 
     // Soft top sheen, then a dark floor so the tile does not look flat.
     paint(canvas, tileSdf, (px, py) => {
-      const d = Math.hypot(px - s * 0.5, (py + s * 0.02) * 1.05) / (s * 1.05)
+      const d =
+        Math.hypot(px - (x0 + tileSize / 2), (py - (y0 - tileSize * 0.02)) * 1.05) /
+        (tileSize * 1.05)
       return [1, 1, 1, 0.2 * Math.pow(clamp01(1 - d), 3)]
     })
     paint(canvas, tileSdf, (px, py) => {
-      const d = Math.hypot(px - s * 0.5, py - s * 1.06) / (s * 0.62)
+      const d =
+        Math.hypot(px - (x0 + tileSize / 2), py - (y0 + tileSize * 1.06)) /
+        (tileSize * 0.62)
       return [0.06, 0.08, 0.4, 0.16 * Math.pow(clamp01(1 - d), 2)]
     })
 
     // Inner hairline: bright at the top, fading toward the bottom.
-    const borderWidth = s * 0.0022
+    const borderWidth = tileSize * 0.0027
     paint(
       canvas,
       (px, py) => Math.abs(tileSdf(px, py)) - borderWidth,
-      (_px, py) => [1, 1, 1, lerp(0.4, 0.12, clamp01(py / s))]
+      (_px, py) => [1, 1, 1, lerp(0.4, 0.12, clamp01((py - y0) / tileSize))]
     )
   }
 
@@ -284,15 +308,22 @@ function renderIcon(size, style) {
       ? PROMPT_TRAY
       : PROMPT_APP
 
-  const half = (s * prompt.stroke) / 2
-  const [a, b, c] = prompt.chevron.map(([nx, ny]) => [nx * s, ny * s])
+  const mapX = (nx) => x0 + nx * tileSize
+  const mapY = (ny) => y0 + ny * tileSize
+  const half = (tileSize * prompt.stroke) / 2
+  const [a, b, c] = prompt.chevron.map(([nx, ny]) => [mapX(nx), mapY(ny)])
   const chevronSdf = (px, py) =>
     Math.min(
       segmentSdf(px, py, a[0], a[1], b[0], b[1], half),
       segmentSdf(px, py, b[0], b[1], c[0], c[1], half)
     )
 
-  const [cx0, cy0, cx1, cy1] = prompt.cursor.map((v) => v * s)
+  const [cx0, cy0, cx1, cy1] = [
+    mapX(prompt.cursor[0]),
+    mapY(prompt.cursor[1]),
+    mapX(prompt.cursor[2]),
+    mapY(prompt.cursor[3])
+  ]
   const cursorRadius = (cy1 - cy0) / 2
   const cursorSdf = (px, py) =>
     roundedRectSdf(px, py, cx0, cy0, cx1, cy1, cursorRadius)
@@ -306,16 +337,16 @@ function renderIcon(size, style) {
   // Soft shadow under the prompt gives the glyph some lift.
   paint(
     canvas,
-    (px, py) => chevronSdf(px, py - s * 0.012),
+    (px, py) => chevronSdf(px, py - tileSize * 0.012),
     () => [0.03, 0.1, 0.36, 0.38],
     1,
-    s * 0.028
+    tileSize * 0.028
   )
 
   // Cool bloom behind the cursor.
   const centerX = (cx0 + cx1) / 2
   const centerY = (cy0 + cy1) / 2
-  const bloomRadius = s * 0.13
+  const bloomRadius = tileSize * 0.13
   paint(
     canvas,
     () => -1,
@@ -326,7 +357,7 @@ function renderIcon(size, style) {
   )
 
   paint(canvas, chevronSdf, (_px, py) => {
-    const t = clamp01((py - s * 0.28) / (s * 0.46))
+    const t = clamp01((py - (y0 + tileSize * 0.28)) / (tileSize * 0.46))
     return [
       lerp(GLYPH_TOP[0], GLYPH_BOTTOM[0], t) / 255,
       lerp(GLYPH_TOP[1], GLYPH_BOTTOM[1], t) / 255,
@@ -392,9 +423,11 @@ function main() {
 
   const png2icons = loadPng2icons()
   const source = readFileSync(join(BUILD_DIR, 'icon.png'))
+  // Windows icons fill the canvas; only the macOS icon uses Apple's grid.
+  const winSource = encodePng(renderIcon(1024, 'win'))
 
   // ICO for Windows executables: BMP for small sizes, PNG for large ones.
-  const ico = png2icons.createICO(source, png2icons.BICUBIC, 0, false, true)
+  const ico = png2icons.createICO(winSource, png2icons.BICUBIC, 0, false, true)
   if (!ico) throw new Error('png2icons failed to create build/icon.ico')
   writeFileSync(join(BUILD_DIR, 'icon.ico'), ico)
   results.push({ fileName: 'icon.ico', bytes: ico.length })
