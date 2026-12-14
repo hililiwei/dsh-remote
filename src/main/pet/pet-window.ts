@@ -128,6 +128,9 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
   let petSize = store.getSettings().pet.size
   let saveTimer: NodeJS.Timeout | undefined
   let dragStart: { cursor: { x: number; y: number }; bounds: Rectangle } | null = null
+  let dragTimer: NodeJS.Timeout | undefined
+  let dragLastX = 0
+  let dragLastY = 0
   let expanded = false
   let compact = false
   let cardBounds: Rectangle | null = null
@@ -179,6 +182,23 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
   })
 
   const current = win
+  const applyDrag = (): void => {
+    if (!win || win.isDestroyed() || !dragStart) return
+    const cursor = screen.getCursorScreenPoint()
+    const dx = Math.round(cursor.x - dragStart.cursor.x)
+    const dy = Math.round(cursor.y - dragStart.cursor.y)
+    if (dx === dragLastX && dy === dragLastY) return
+    dragLastX = dx
+    dragLastY = dy
+    win.setBounds(
+      {
+        ...dragStart.bounds,
+        x: dragStart.bounds.x + dx,
+        y: dragStart.bounds.y + dy
+      },
+      false
+    )
+  }
   setWindowContext(current.webContents.id, { view: 'pet' })
   current.setSkipTaskbar(true)
   try {
@@ -304,6 +324,8 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
     current.hide()
   })
   current.on('closed', () => {
+    if (dragTimer) clearInterval(dragTimer)
+    dragTimer = undefined
     if (displayChangeTimer) clearTimeout(displayChangeTimer)
     displayChangeTimer = undefined
     screen.removeListener('display-added', onDisplayChange)
@@ -368,29 +390,24 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
     },
     beginDrag(): void {
       if (!win || win.isDestroyed()) return
+      if (dragTimer) clearInterval(dragTimer)
       dragStart = {
         cursor: screen.getCursorScreenPoint(),
         bounds: win.getBounds()
       }
+      dragLastX = 0
+      dragLastY = 0
+      // Pointer-move IPC alone is not frequent enough for a fast drag: Windows
+      // can deliver it later than the physical cursor. Poll the cursor in the
+      // main process while the drag is active so the window stays attached.
+      dragTimer = setInterval(applyDrag, 8)
     },
     dragTo(_screenX: number, _screenY: number): void {
-      if (!win || win.isDestroyed() || !dragStart) return
-      // Do not trust renderer screenX/screenY here. On Windows with mixed DPI
-      // scaling they can be CSS-relative and make the window drift. The cursor
-      // point and BrowserWindow bounds are both in the same screen DIP space.
-      const cursor = screen.getCursorScreenPoint()
-      const dx = Math.round(cursor.x - dragStart.cursor.x)
-      const dy = Math.round(cursor.y - dragStart.cursor.y)
-      win.setBounds(
-        {
-          ...dragStart.bounds,
-          x: dragStart.bounds.x + dx,
-          y: dragStart.bounds.y + dy
-        },
-        false
-      )
+      applyDrag()
     },
     endDrag(): void {
+      if (dragTimer) clearInterval(dragTimer)
+      dragTimer = undefined
       dragStart = null
       scheduleBoundsSave()
     },
@@ -507,6 +524,8 @@ export function createPetWindow(store: ConfigStore): PetWindowController {
     destroy(): void {
       forceClose = true
       wantedVisible = false
+      if (dragTimer) clearInterval(dragTimer)
+      dragTimer = undefined
       if (saveTimer) clearTimeout(saveTimer)
       if (win && !win.isDestroyed()) win.destroy()
       win = null
